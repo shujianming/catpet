@@ -67,7 +67,9 @@ def tracked_files():
 
 
 def blob_sha(rel):
-    out = subprocess.run(["git", "hash-object", rel], cwd=ROOT, capture_output=True, text=True)
+    # --no-filters：按磁盘上的真实字节算 sha，才能和上传的 blob 对上（避免 CRLF 转换导致每次重传）
+    out = subprocess.run(["git", "hash-object", "--no-filters", rel], cwd=ROOT,
+                         capture_output=True, text=True)
     return out.stdout.strip()
 
 
