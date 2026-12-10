@@ -1,0 +1,24 @@
+# 运行与打包产物
+__pycache__/
+*.py[cod]
+*.pyo
+build/
+dist/
+out/
+v12/build/
+v12/dist/
+v12/build_pyi/
+installer_src/build_pyi/
+installer_src/dbg/
+installer_src/dbg_build/
+
+# 可执行文件与安装包
+*.exe
+*.msi
+*.7z
+*.zip
+
+# 系统杂项
+Thumbs.db
+.DS_Store
+desktop.ini
