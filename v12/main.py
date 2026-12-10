@@ -415,8 +415,9 @@ class TaskbarAnchor(QWidget):
         p = QPainter(img)
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         if self._face is not None and not self._face.isNull():
-            pm = self._face.scaled(w_ * 4 // 5, h_ * 4 // 5,
-                                   Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            # 铺满整张卡片（等比放大后居中裁掉多余部分），预览里就是一张实拍猫脸
+            pm = self._face.scaled(w_, h_, Qt.KeepAspectRatioByExpanding,
+                                   Qt.SmoothTransformation)
             p.drawPixmap((w_ - pm.width()) // 2, (h_ - pm.height()) // 2, pm)
         p.end()
         return img
@@ -525,15 +526,15 @@ class CatPet(QWidget):
                 raise RuntimeError("缺少素材：" + p + "\n请确认 assets 目录内四张猫图都在。")
             self.pix[name] = img
 
-        # 任务栏 / 托盘用的图标：取猫脸上半部分
-        icon_pm = self.pix["idle"].copy(
-            0, 0, self.pix["idle"].width(), int(self.pix["idle"].height() * 0.42)
-        ).scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        # 任务栏 / 托盘 / 预览用的猫脸：裁到整张脸（耳朵到鼻头），0.42 只够眼睛，会看成"半个脸"
+        face_src = self.pix["idle"].copy(
+            0, 0, self.pix["idle"].width(), int(self.pix["idle"].height() * 0.66)
+        )
+        icon_pm = face_src.scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         self.setWindowIcon(QIcon(icon_pm))
         # 任务栏预览里那张猫脸（大一点，避免放大糊）
-        self._face_pm = self.pix["idle"].copy(
-            0, 0, self.pix["idle"].width(), int(self.pix["idle"].height() * 0.42)
-        ).scaled(240, 240, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self._face_pm = face_src.scaled(240, 240, Qt.KeepAspectRatio,
+                                        Qt.SmoothTransformation)
 
         # 任务栏占位窗口（收进任务栏时用它挂按钮）
         self._anchor = TaskbarAnchor(self._face_pm)
