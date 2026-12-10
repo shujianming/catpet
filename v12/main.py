@@ -18,7 +18,7 @@ import ctypes
 import threading
 import time
 
-from PySide6.QtCore import QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBitmap,
     QBrush,
@@ -319,11 +319,15 @@ class CatPet(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        # 收进任务栏时，任务栏按钮上显示这个名字
+        self.setWindowTitle("桌面小猫")
 
         # 拖拽
         self._drag_from = None
         self._drag_win = None
         self._drag_moved = False
+        # 是否处于"收进任务栏"状态
+        self._taskbar_mode = False
 
         self.S = float(CFG.get("scale", 1.0))
 
@@ -338,6 +342,12 @@ class CatPet(QWidget):
             if img.isNull():
                 raise RuntimeError("缺少素材：" + p + "\n请确认 assets 目录内四张猫图都在。")
             self.pix[name] = img
+
+        # 任务栏 / 托盘用的图标：取猫脸上半部分
+        icon_pm = self.pix["idle"].copy(
+            0, 0, self.pix["idle"].width(), int(self.pix["idle"].height() * 0.42)
+        ).scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self.setWindowIcon(QIcon(icon_pm))
 
         # 前爪层（分层素材）：缺了就退回"整帧硬切"，不至于打不开
         self.paw = {}
@@ -603,6 +613,10 @@ class CatPet(QWidget):
 
     def contextMenuEvent(self, ev):
         menu = QMenu(self)
+        if self._taskbar_mode:
+            menu.addAction("从任务栏取回", self.restore_from_taskbar)
+        else:
+            menu.addAction("隐藏到任务栏", self.hide_to_taskbar)
         a_quit = menu.addAction("退出小猫")
         menu.addSeparator()
         size_menu = menu.addMenu("大小")
@@ -615,6 +629,44 @@ class CatPet(QWidget):
         act = menu.exec(ev.globalPos())
         if act is a_quit:
             QApplication.quit()
+
+    # ------------------------------------------------------------ 收进任务栏
+
+    def hide_to_taskbar(self):
+        """把小猫收进任务栏：留下一个任务栏按钮，点它就能拿回来。"""
+        if self._taskbar_mode:
+            return
+        self._taskbar_mode = True
+        self.timer.stop()          # 收起来就别再 40fps 刷了
+        # Qt.Tool 窗口不会出现在任务栏，临时换成普通窗口，Windows 才会给任务栏按钮
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Window)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, False)
+        self.show()
+        self.showMinimized()
+
+    def restore_from_taskbar(self):
+        """从任务栏里取回小猫，恢复成原来的悬浮层。"""
+        if not self._taskbar_mode:
+            return
+        self._taskbar_mode = False
+        self.setWindowFlags(
+            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.showNormal()
+        self.raise_()
+        self._rebuild_mask(force=True)
+        self.update()
+        self.timer.start(self.FRAME_MS)
+
+    def changeEvent(self, ev):
+        if (ev.type() == QEvent.WindowStateChange
+                and self._taskbar_mode and not self.isMinimized()):
+            # 用户点了任务栏按钮 -> 变回悬浮小猫（排队调用，避免在事件里改窗口标志）
+            QTimer.singleShot(0, self.restore_from_taskbar)
+        super().changeEvent(ev)
 
     def apply_scale(self, v):
         CFG["scale"] = float(v)
@@ -672,7 +724,9 @@ class CatPet(QWidget):
         if name == "quit":
             QApplication.quit()
         elif name == "toggle":
-            if self.isVisible():
+            if self._taskbar_mode:
+                self.restore_from_taskbar()
+            elif self.isVisible():
                 self.hide()
             else:
                 self.show()
@@ -1052,6 +1106,8 @@ def build_tray(app, pet):
     a_show.setCheckable(True)
     a_show.setChecked(True)
 
+    a_taskbar = menu.addAction("隐藏到任务栏")
+
     size_menu = menu.addMenu("大小")
     acts_size = {}
     for label, val in (("小 0.4", 0.4), ("中 0.5", 0.5), ("大 0.7", 0.7), ("原尺寸 1.0", 1.0)):
@@ -1084,13 +1140,30 @@ def build_tray(app, pet):
         CFG["corner"] = v
         CFG["x"] = CFG["y"] = None
         save_cfg()
+        if pet._taskbar_mode:
+            pet.restore_from_taskbar()
         pet.place_window()
         for a, val in acts_pos.items():
             a.setChecked(val == v)
         pet.show()
         pet.raise_()
 
-    a_show.triggered.connect(lambda: (pet.show() if a_show.isChecked() else pet.hide()))
+    def toggle_show():
+        if pet._taskbar_mode:
+            pet.restore_from_taskbar()
+            a_show.setChecked(True)
+        elif a_show.isChecked():
+            pet.show()
+            pet.raise_()
+        else:
+            pet.hide()
+
+    def go_taskbar():
+        a_show.setChecked(False)
+        pet.hide_to_taskbar()
+
+    a_show.triggered.connect(toggle_show)
+    a_taskbar.triggered.connect(go_taskbar)
     for a, v in acts_size.items():
         a.triggered.connect(lambda _=False, v=v: apply_scale(v))
     for a, v in acts_pos.items():
