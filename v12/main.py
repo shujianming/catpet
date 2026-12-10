@@ -880,17 +880,17 @@ class CatPet(QWidget):
         p.setBrush(QColor(0, 0, 0, 46))
         p.drawEllipse(QRectF(cx - w * 0.55, body.bottom() - 4 * S, w * 1.1, 9 * S))
 
-        # 鼠标本体：白色塑料，朝上（按键端远离小猫）
+        # 鼠标本体：中灰色塑料，朝上（按键端远离小猫）
         g = QLinearGradient(body.topLeft(), body.bottomRight())
-        g.setColorAt(0.0, QColor(250, 251, 253))
-        g.setColorAt(0.45, QColor(228, 231, 237))
-        g.setColorAt(1.0, QColor(186, 191, 201))
-        p.setPen(QPen(QColor(140, 147, 160), 1.2 * S))
+        g.setColorAt(0.0, QColor(206, 209, 215))
+        g.setColorAt(0.45, QColor(176, 181, 189))
+        g.setColorAt(1.0, QColor(138, 144, 155))
+        p.setPen(QPen(QColor(104, 110, 122), 1.2 * S))
         p.setBrush(QBrush(g))
         p.drawRoundedRect(body, w / 2, w / 2)
 
         # 按键分隔线
-        p.setPen(QPen(QColor(150, 156, 168, 200), 1.0 * S))
+        p.setPen(QPen(QColor(112, 118, 130, 210), 1.0 * S))
         p.drawLine(
             QPointF(cx, body.bottom() - h * 0.1),
             QPointF(cx, body.bottom() - h * 0.3),
@@ -902,8 +902,8 @@ class CatPet(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(255, 176, 60, int(120 * self.wheel_glow)))
             p.drawRoundedRect(wheel.adjusted(-2 * S, -2 * S, 2 * S, 2 * S), 4 * S, 4 * S)
-        p.setPen(QPen(QColor(120, 126, 138), 0.8 * S))
-        p.setBrush(QColor(150, 156, 168))
+        p.setPen(QPen(QColor(92, 98, 110), 0.8 * S))
+        p.setBrush(QColor(120, 126, 138))
         p.drawRoundedRect(wheel, 2.5 * S, 2.5 * S)
 
         # 点击涟漪
