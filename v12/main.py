@@ -374,21 +374,22 @@ class TaskbarAnchor(QWidget):
     为什么要这么绕：猫窗口是透明分层窗口，直接最小化会被 DWM 把最后一帧糊在桌面上；
     真隐藏又会让任务栏按钮一起消失，所以按钮由一个看不见的小窗口来挂。
 
-    不能把窗口挪到屏幕外——那样 DWM 根本不给它渲染缩略图，鼠标悬停在任务栏按钮上
-    什么都不会弹。所以这里把窗口贴着任务栏底边放（任务栏是 TOPMOST，正好把它整块盖住，
-    用户看不见），但窗口本身在屏幕上，任务栏悬停预览和 Alt+Tab 就能正常拿到画面。
+    不能显示给用户——窗口挪到屏幕外，画面由 DWM 的"图标化缩略图"接口提供
+    （内容是一张实拍猫脸卡片），所以任务栏悬停预览、Alt+Tab 里都能看到猫脸。
     """
 
     clicked = Signal()
-    CARD = 240
-    BAND = 56
+    # 卡片比例要跟任务栏预览框一致（实测约 1.64:1），否则 DWM 会把猫脸压扁
+    CARD = 177
+    CARD_H = 108
+    ASPECT = CARD / CARD_H
 
     def __init__(self, face_pm):
         super().__init__(None, Qt.Window)
         self._face = face_pm
         self.setWindowTitle("桌面小猫")
         self.setWindowIcon(QIcon(face_pm))
-        self.setFixedSize(self.CARD, self.BAND)
+        self.setFixedSize(self.CARD, self.CARD_H)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self._place_under_taskbar()
 
@@ -399,7 +400,7 @@ class TaskbarAnchor(QWidget):
         （DwmSetWindowAttribute + WM_DWMSENDICONICTHUMBNAIL），所以即使窗口在
         屏幕外，DWM 也能拿到我们给的猫脸卡片。
         """
-        self.setFixedSize(self.CARD, self.CARD)
+        self.setFixedSize(self.CARD, self.CARD_H)
         self.move(-30000, -30000)
 
     def paintEvent(self, _ev):
@@ -408,16 +409,18 @@ class TaskbarAnchor(QWidget):
         p.drawImage(0, 0, self.render_card(self.width(), self.height()))
 
     def render_card(self, w_, h_):
-        """画一张"深灰底 + 居中猫脸"的卡片，供窗口绘制和 DWM 缩略图共用。"""
+        """画一张"深灰底 + 居中猫脸"的卡片，供窗口绘制和 DWM 缩略图共用。
+
+        猫脸按比例缩放（不裁剪、不拉伸），卡片比例固定成任务栏预览那块区域的比例
+        （约 1.64:1），这样 DWM 把图往预览框里放的时候不会把脸压扁。
+        """
         w_, h_ = max(16, int(w_)), max(16, int(h_))
         img = QImage(w_, h_, QImage.Format_ARGB32)
         img.fill(QColor(36, 38, 44))
         p = QPainter(img)
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         if self._face is not None and not self._face.isNull():
-            # 铺满整张卡片（等比放大后居中裁掉多余部分），预览里就是一张实拍猫脸
-            pm = self._face.scaled(w_, h_, Qt.KeepAspectRatioByExpanding,
-                                   Qt.SmoothTransformation)
+            pm = self._face.scaled(w_, h_, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             p.drawPixmap((w_ - pm.width()) // 2, (h_ - pm.height()) // 2, pm)
         p.end()
         return img
@@ -467,8 +470,9 @@ class TaskbarAnchor(QWidget):
                     bw = m.lParam & 0xFFFF
                     bh = (m.lParam >> 16) & 0xFFFF
                     if bw and bh:
-                        side = max(32, min(bw, bh))
-                        side_w = side_h = side
+                        # 在系统允许的范围内，按预览框比例出图，避免被拉伸变形
+                        side_w = max(32, bw)
+                        side_h = max(24, min(bh, int(round(side_w / self.ASPECT))))
                     card = self.render_card(side_w, side_h)
                     hbm = qimage_to_hbitmap(card)
                     if hbm:
