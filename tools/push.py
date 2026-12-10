@@ -147,4 +147,9 @@ def main(detail="自动同步"):
 
 
 if __name__ == "__main__":
-    main(sys.argv[2] if len(sys.argv) > 2 else "自动同步")
+    detail = sys.argv[2] if len(sys.argv) > 2 else None
+    if not detail:
+        p = subprocess.run(["git", "log", "-1", "--pretty=%s"], cwd=ROOT,
+                           capture_output=True, text=True)
+        detail = p.stdout.strip() or "自动同步"
+    main(detail)
