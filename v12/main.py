@@ -307,6 +307,29 @@ else:
         return True
 
 
+class TaskbarAnchor(QWidget):
+    """任务栏上的占位按钮：1x1、藏在屏幕外，被点一下就通知小猫回来。
+
+    为什么要这么绕：猫窗口是透明分层窗口，直接最小化会被 DWM 把最后一帧糊在桌面上；
+    真隐藏又会让任务栏按钮一起消失，所以按钮由一个看不见的小窗口来挂。
+    """
+
+    clicked = Signal()
+
+    def __init__(self, icon):
+        super().__init__(None, Qt.Window)
+        self.setWindowTitle("桌面小猫")
+        self.setWindowIcon(icon)
+        self.setFixedSize(1, 1)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.move(-30000, -30000)
+
+    def event(self, ev):
+        if ev.type() == QEvent.WindowActivate:
+            self.clicked.emit()
+        return super().event(ev)
+
+
 class CatPet(QWidget):
     FRAME_MS = 25
 
@@ -348,6 +371,10 @@ class CatPet(QWidget):
             0, 0, self.pix["idle"].width(), int(self.pix["idle"].height() * 0.42)
         ).scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         self.setWindowIcon(QIcon(icon_pm))
+
+        # 任务栏占位窗口（收进任务栏时用它挂按钮）
+        self._anchor = TaskbarAnchor(self.windowIcon())
+        self._anchor.clicked.connect(lambda: QTimer.singleShot(0, self.restore_from_taskbar))
 
         # 前爪层（分层素材）：缺了就退回"整帧硬切"，不至于打不开
         self.paw = {}
@@ -633,40 +660,35 @@ class CatPet(QWidget):
     # ------------------------------------------------------------ 收进任务栏
 
     def hide_to_taskbar(self):
-        """把小猫收进任务栏：留下一个任务栏按钮，点它就能拿回来。"""
+        """把小猫收进任务栏：界面真正藏起来，任务栏上由一个 1x1 的代理窗口挂按钮。
+
+        注意不能直接 showMinimized()：猫窗口是 WA_TranslucentBackground 的分层窗口，
+        最小化后 DWM 会把最后一帧糊在屏幕上（看起来就是"猫还在，只是不动了"）。
+        """
         if self._taskbar_mode:
             return
         self._taskbar_mode = True
         self.timer.stop()          # 收起来就别再 40fps 刷了
-        # Qt.Tool 窗口不会出现在任务栏，临时换成普通窗口，Windows 才会给任务栏按钮
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Window)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, False)
-        self.show()
-        self.showMinimized()
+        self.hide()                # 真隐藏，屏幕上一点痕迹都不留
+        self._anchor.setWindowTitle("桌面小猫")
+        self._anchor.setWindowIcon(self.windowIcon())
+        self._anchor.show()
+        self._anchor.raise_()
 
     def restore_from_taskbar(self):
-        """从任务栏里取回小猫，恢复成原来的悬浮层。"""
+        """从任务栏里取回小猫。"""
         if not self._taskbar_mode:
             return
         self._taskbar_mode = False
-        self.setWindowFlags(
-            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-        )
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.showNormal()
+        self._anchor.hide()
+        # 万一之前手贱最小化过，先把状态清掉
+        if self.isMinimized():
+            self.setWindowState(Qt.WindowNoState)
+        self.show()
         self.raise_()
         self._rebuild_mask(force=True)
         self.update()
         self.timer.start(self.FRAME_MS)
-
-    def changeEvent(self, ev):
-        if (ev.type() == QEvent.WindowStateChange
-                and self._taskbar_mode and not self.isMinimized()):
-            # 用户点了任务栏按钮 -> 变回悬浮小猫（排队调用，避免在事件里改窗口标志）
-            QTimer.singleShot(0, self.restore_from_taskbar)
-        super().changeEvent(ev)
 
     def apply_scale(self, v):
         CFG["scale"] = float(v)
