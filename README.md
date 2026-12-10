@@ -13,7 +13,7 @@
 
 ## 安装 / 卸载
 
-**安装包**：`out\桌面小猫_安装包_v1.0.exe`（约 23 MB）
+**安装包**：`out\桌面小猫_安装包_v1.2.1.exe`（约 30 MB）
 
 双击安装即可，**不需要管理员权限**，装到当前用户目录：
 
@@ -24,6 +24,15 @@
 小猫的位置、大小存于 `%APPDATA%\CatPet\config.json`，卸载不会删（重装后位置保持不变）；要彻底清干净可手动删掉这个文件夹。
 
 > 换到别的电脑：直接把这个安装包拷过去双击。目标机需要 Windows 10/11 64 位，不需要装 Python。
+
+## 源码与仓库
+
+- 仓库：<https://github.com/shujianming/catpet>（分支 `main`）
+- `v12/`：当前在用的 v1.2 源码（idle 双爪 130% 显示，抬爪 / 推鼠标姿态保持 v1.2 原样），入口 `v12/main.py`
+- `main.py`：本地开发版（v1.8 那条已放弃的线，留作参考）
+- `assets/`、`v12/assets/`：猫身、键盘、爪等图层素材
+- `build/installer_v12.iss`：Inno Setup 6 打包脚本，产物输出到 `out/`
+- 推送：`python tools/push.py`（走 `api.github.com`，自动比对 blob，只上传改动过的文件）
 
 ## 日常使用
 
