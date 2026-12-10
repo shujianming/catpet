@@ -15,6 +15,7 @@ import math
 import os
 import sys
 import ctypes
+import ctypes.wintypes as _wt
 import threading
 import time
 
@@ -299,6 +300,66 @@ def lerp(a, b, t):
 
 if sys.platform == "win32":
     _user32 = ctypes.windll.user32
+    _dwmapi = ctypes.windll.dwmapi
+    _gdi32 = ctypes.windll.gdi32
+    _MSG = _wt.MSG
+
+    # 句柄是 64 位指针，必须声明原型，否则 ctypes 会按 32 位 int 传参把句柄截断
+    _gdi32.CreateDIBSection.restype = ctypes.c_void_p
+    _gdi32.CreateDIBSection.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, ctypes.c_uint32,
+    ]
+    _dwmapi.DwmSetWindowAttribute.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
+                                              ctypes.c_void_p, ctypes.c_uint32]
+    _dwmapi.DwmSetIconicThumbnail.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                              ctypes.c_uint32]
+    _dwmapi.DwmSetIconicLivePreviewBitmap.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
+    ]
+    _dwmapi.DwmSetIconicThumbnail.restype = ctypes.c_long
+    _dwmapi.DwmSetIconicLivePreviewBitmap.restype = ctypes.c_long
+
+    class _BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [
+            ("biSize", ctypes.c_uint32),
+            ("biWidth", ctypes.c_int32),
+            ("biHeight", ctypes.c_int32),
+            ("biPlanes", ctypes.c_uint16),
+            ("biBitCount", ctypes.c_uint16),
+            ("biCompression", ctypes.c_uint32),
+            ("biSizeImage", ctypes.c_uint32),
+            ("biXPelsPerMeter", ctypes.c_int32),
+            ("biYPelsPerMeter", ctypes.c_int32),
+            ("biClrUsed", ctypes.c_uint32),
+            ("biClrImportant", ctypes.c_uint32),
+        ]
+
+    DWMWA_FORCE_ICONIC_REPRESENTATION = 7
+    DWMWA_HAS_ICONIC_BITMAP = 10
+    WM_DWMSENDICONICTHUMBNAIL = 0x0323
+    WM_DWMSENDICONICLIVEPREVIEWBITMAP = 0x0326
+
+    def qimage_to_hbitmap(img):
+        """QImage -> DIB 段的 HBITMAP（交给 DWM 后用不着我们自己释放）。"""
+        img = img.convertToFormat(QImage.Format_ARGB32)
+        w_, h_ = img.width(), img.height()
+        bi = _BITMAPINFOHEADER()
+        bi.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+        bi.biWidth = w_
+        bi.biHeight = -h_          # 负数 = 自上而下，正好和 QImage 行序一致
+        bi.biPlanes = 1
+        bi.biBitCount = 32
+        bi.biCompression = 0       # BI_RGB
+        bits = ctypes.c_void_p()
+        hbm = _gdi32.CreateDIBSection(
+            None, ctypes.byref(bi), 0, ctypes.byref(bits), None, 0
+        )
+        if not hbm:
+            return None
+        stride = img.bytesPerLine()
+        ctypes.memmove(bits, bytes(img.constBits()), min(stride * h_, stride * h_))
+        return hbm
 
     def key_is_down(vk):
         return bool(_user32.GetAsyncKeyState(vk) & 0x8000)
@@ -308,21 +369,119 @@ else:
 
 
 class TaskbarAnchor(QWidget):
-    """任务栏上的占位按钮：1x1、藏在屏幕外，被点一下就通知小猫回来。
+    """任务栏上的占位按钮：一张猫脸小卡片，整个压在任务栏底下，被点一下就通知小猫回来。
 
     为什么要这么绕：猫窗口是透明分层窗口，直接最小化会被 DWM 把最后一帧糊在桌面上；
     真隐藏又会让任务栏按钮一起消失，所以按钮由一个看不见的小窗口来挂。
+
+    不能把窗口挪到屏幕外——那样 DWM 根本不给它渲染缩略图，鼠标悬停在任务栏按钮上
+    什么都不会弹。所以这里把窗口贴着任务栏底边放（任务栏是 TOPMOST，正好把它整块盖住，
+    用户看不见），但窗口本身在屏幕上，任务栏悬停预览和 Alt+Tab 就能正常拿到画面。
     """
 
     clicked = Signal()
+    CARD = 240
+    BAND = 56
 
-    def __init__(self, icon):
+    def __init__(self, face_pm):
         super().__init__(None, Qt.Window)
+        self._face = face_pm
         self.setWindowTitle("桌面小猫")
-        self.setWindowIcon(icon)
-        self.setFixedSize(1, 1)
+        self.setWindowIcon(QIcon(face_pm))
+        self.setFixedSize(self.CARD, self.BAND)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self._place_under_taskbar()
+
+    def _place_under_taskbar(self):
+        """窗口不显示给用户看：挪到屏幕外。
+
+        缩略图/Alt+Tab 里的画面不靠截屏，而是靠 Windows 的“图标化缩略图”接口
+        （DwmSetWindowAttribute + WM_DWMSENDICONICTHUMBNAIL），所以即使窗口在
+        屏幕外，DWM 也能拿到我们给的猫脸卡片。
+        """
+        self.setFixedSize(self.CARD, self.CARD)
         self.move(-30000, -30000)
+
+    def paintEvent(self, _ev):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        p.drawImage(0, 0, self.render_card(self.width(), self.height()))
+
+    def render_card(self, w_, h_):
+        """画一张"深灰底 + 居中猫脸"的卡片，供窗口绘制和 DWM 缩略图共用。"""
+        w_, h_ = max(16, int(w_)), max(16, int(h_))
+        img = QImage(w_, h_, QImage.Format_ARGB32)
+        img.fill(QColor(36, 38, 44))
+        p = QPainter(img)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        if self._face is not None and not self._face.isNull():
+            pm = self._face.scaled(w_ * 4 // 5, h_ * 4 // 5,
+                                   Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            p.drawPixmap((w_ - pm.width()) // 2, (h_ - pm.height()) // 2, pm)
+        p.end()
+        return img
+
+    def showEvent(self, ev):
+        """窗口露面后告诉 DWM：这个窗口永远用我给的位置图，别去截我屏幕外的内容。"""
+        super().showEvent(ev)
+        if sys.platform != "win32":
+            return
+        hwnd = ctypes.c_void_p(int(self.winId()))
+        one = ctypes.c_int(1)
+        _dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+        for attr in (DWMWA_FORCE_ICONIC_REPRESENTATION, DWMWA_HAS_ICONIC_BITMAP):
+            try:
+                hr = _dwmapi.DwmSetWindowAttribute(
+                    hwnd, attr, ctypes.byref(one), ctypes.sizeof(one))
+                self._dbg(f"attr {attr} hr={hr}")
+            except Exception as exc:
+                self._dbg(f"attr {attr} exc {exc!r}")
+                pass
+
+    def _dbg(self, text):
+        if not os.environ.get("CATPET_DEBUG"):
+            return
+        try:
+            with open(os.path.join(os.environ.get("TEMP", "."), "catpet_thumb.log"),
+                      "a", encoding="utf-8") as f:
+                f.write(text + "\n")
+        except Exception:
+            pass
+
+    def nativeEvent(self, etype, msg):
+        """DWM 来要缩略图 / Peek 画面时，直接把猫脸卡片递过去。"""
+        if sys.platform == "win32":
+            m = None
+            try:
+                m = _MSG.from_address(int(msg))
+            except Exception as exc:
+                self._dbg(f"parse fail {exc!r}")
+            if m is not None:
+                self._dbg(f"msg=0x{m.message:04x} lparam={m.lParam}")
+                if m.message in (WM_DWMSENDICONICTHUMBNAIL,
+                                 WM_DWMSENDICONICLIVEPREVIEWBITMAP) and self._face is not None:
+                    side_w, side_h = self.width(), self.height()
+                    # lParam 是 DWM 允许的最大尺寸：低 16 位=宽，高 16 位=高。
+                    # 超过这个尺寸交上去会直接被判 E_INVALIDARG（缩略图变黑块）。
+                    bw = m.lParam & 0xFFFF
+                    bh = (m.lParam >> 16) & 0xFFFF
+                    if bw and bh:
+                        side = max(32, min(bw, bh))
+                        side_w = side_h = side
+                    card = self.render_card(side_w, side_h)
+                    hbm = qimage_to_hbitmap(card)
+                    if hbm:
+                        hwnd = ctypes.c_void_p(int(self.winId()))
+                        if m.message == WM_DWMSENDICONICTHUMBNAIL:
+                            hr = _dwmapi.DwmSetIconicThumbnail(hwnd, hbm, 0)
+                        else:
+                            hr = _dwmapi.DwmSetIconicLivePreviewBitmap(
+                                hwnd, hbm, None, 0)
+                        self._dbg(f"  -> iconic {side_w}x{side_h} hbm={hbm} hr={hr}")
+                    else:
+                        self._dbg("  -> hbitmap failed")
+                    return True, 0
+        return super().nativeEvent(etype, msg)
 
     def event(self, ev):
         if ev.type() == QEvent.WindowActivate:
@@ -371,9 +530,13 @@ class CatPet(QWidget):
             0, 0, self.pix["idle"].width(), int(self.pix["idle"].height() * 0.42)
         ).scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         self.setWindowIcon(QIcon(icon_pm))
+        # 任务栏预览里那张猫脸（大一点，避免放大糊）
+        self._face_pm = self.pix["idle"].copy(
+            0, 0, self.pix["idle"].width(), int(self.pix["idle"].height() * 0.42)
+        ).scaled(240, 240, Qt.KeepAspectRatio, Qt.SmoothTransformation)
 
         # 任务栏占位窗口（收进任务栏时用它挂按钮）
-        self._anchor = TaskbarAnchor(self.windowIcon())
+        self._anchor = TaskbarAnchor(self._face_pm)
         self._anchor.clicked.connect(lambda: QTimer.singleShot(0, self.restore_from_taskbar))
 
         # 前爪层（分层素材）：缺了就退回"整帧硬切"，不至于打不开
@@ -660,7 +823,7 @@ class CatPet(QWidget):
     # ------------------------------------------------------------ 收进任务栏
 
     def hide_to_taskbar(self):
-        """把小猫收进任务栏：界面真正藏起来，任务栏上由一个 1x1 的代理窗口挂按钮。
+        """把小猫收进任务栏：界面真正藏起来，任务栏上由一个屏幕外的代理窗口挂按钮。
 
         注意不能直接 showMinimized()：猫窗口是 WA_TranslucentBackground 的分层窗口，
         最小化后 DWM 会把最后一帧糊在屏幕上（看起来就是"猫还在，只是不动了"）。
