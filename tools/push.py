@@ -108,6 +108,10 @@ def main(detail="自动同步"):
                 if done % 10 == 0 or done == len(todo):
                     print("  已上传 %d/%d" % (done, len(todo)), flush=True)
 
+    if not todo and set(remote) == set(shas):
+        print("远端已是最新，无需提交")
+        return
+
     def build(prefix):
         entries = {}
         for rel in shas:
